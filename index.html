@@ -1857,23 +1857,54 @@ nav{z-index:40}
   $('mic').addEventListener('click', () => { grabando ? detenerVoz() : iniciarVoz(); });
 
   // ---------- Historial ----------
+  // Cada evento se asigna al bloque real de 12 horas según su fecha:
+  // Día 08:00–20:00 / Noche 20:00–08:00. No requiere modificar datos antiguos.
+  function claveTurnoHistorial(fecha) {
+    const d = new Date(fecha);
+    const hora = d.getHours();
+    const inicio = new Date(d);
+    const tipo = hora >= 8 && hora < 20 ? 'dia' : 'noche';
+    inicio.setHours(tipo === 'dia' ? 8 : 20, 0, 0, 0);
+    if (tipo === 'noche' && hora < 8) inicio.setDate(inicio.getDate() - 1);
+    return { tipo, inicio, clave: inicio.getTime() };
+  }
+
   function renderHistorial() {
     const cont = $('historial');
     if (!eventos.length) {
-      cont.innerHTML = '<div class="vacio">Sin eventos.<br>Los eventos que registres aparecerán aquí agrupados por área.</div>';
+      cont.innerHTML = '<div class="vacio">Sin eventos.<br>Los eventos que registres aparecerán aquí agrupados por turno y área.</div>';
       return;
     }
-    const nombres = L.nombresDeArea(areas, eventos);
-    cont.innerHTML = nombres.map((n) => {
-      const lista = eventos.filter((e) => e.areaNombre === n).sort((a, b) => b.fecha - a.fecha);
-      if (!lista.length) return '';
-      return `<div class="card"><h2>${esc(n)}</h2>` + lista.map((e) => {
-        const d = new Date(e.fecha);
-        const ed = e.editado ? ` · editado ${L.fFecha(new Date(e.editado))} ${L.fHora(new Date(e.editado))}` : '';
-        return `<div class="ev" data-id="${e.id}"><div class="cuerpo"><div class="fecha">${L.fFecha(d)} ${L.fHora(d)}${ed}</div>${esc(e.descripcion)}</div>
-          <button class="mini" data-acc="edita" aria-label="Editar">✏️</button>
-          <button class="peligro" data-acc="borra" aria-label="Eliminar">✕</button></div>`;
-      }).join('') + '</div>';
+
+    const grupos = new Map();
+    eventos.forEach((e) => {
+      const t = claveTurnoHistorial(e.fecha);
+      if (!grupos.has(t.clave)) grupos.set(t.clave, { ...t, eventos: [] });
+      grupos.get(t.clave).eventos.push(e);
+    });
+
+    const turnosOrdenados = [...grupos.values()].sort((a, b) => b.clave - a.clave);
+    cont.innerHTML = turnosOrdenados.map((t) => {
+      const fin = new Date(t.inicio);
+      fin.setHours(fin.getHours() + 12);
+      const tipoTexto = t.tipo === 'dia' ? 'DÍA' : 'NOCHE';
+      const fechaTurno = L.fFecha(t.inicio);
+      const rangoTexto = t.tipo === 'dia'
+        ? '08:00–20:00'
+        : '20:00–08:00 · termina ' + L.fFecha(fin);
+      const nombres = L.nombresDeArea(areas, t.eventos);
+      const porArea = nombres.map((n) => {
+        const lista = t.eventos.filter((e) => e.areaNombre === n).sort((a, b) => b.fecha - a.fecha);
+        if (!lista.length) return '';
+        return `<section class="historial-area"><h3>${esc(n)}</h3>` + lista.map((e) => {
+          const d = new Date(e.fecha);
+          const ed = e.editado ? ` · editado ${L.fFecha(new Date(e.editado))} ${L.fHora(new Date(e.editado))}` : '';
+          return `<div class="ev" data-id="${e.id}"><div class="cuerpo"><div class="fecha">${L.fFecha(d)} ${L.fHora(d)}${ed}</div>${esc(e.descripcion)}</div>
+            <button class="mini" data-acc="edita" aria-label="Editar">✏️</button>
+            <button class="peligro" data-acc="borra" aria-label="Eliminar">✕</button></div>`;
+        }).join('') + '</section>';
+      }).join('');
+      return `<div class="card historial-turno"><h2>Turno ${tipoTexto} · ${fechaTurno}<span class="historial-horario">${rangoTexto}</span></h2>${porArea}</div>`;
     }).join('');
   }
   $('historial').addEventListener('click', (e) => {
@@ -2297,6 +2328,14 @@ nav button span[data-lucide] svg{width:26px!important;height:26px!important;stro
 .pendiente-titulo{font-size:15px;line-height:1.4;font-weight:800;color:var(--pri);margin-bottom:6px;overflow-wrap:anywhere}
 .pendiente-descripcion{font-weight:450;color:var(--txt)}
 .pendiente-edicion input#editarPendienteTitulo{margin-bottom:8px}
+</style>
+<style id="historial-agrupado-turno-v31">
+.historial-turno>h2{display:flex;flex-direction:column;gap:4px;font-size:14px!important;color:var(--pri)!important;letter-spacing:.025em!important}
+.historial-horario{font-size:11px;font-weight:600;color:var(--muted)}
+.historial-area{margin-top:13px}
+.historial-area:first-child{margin-top:0}
+.historial-area h3{margin:0;padding:9px 10px;border-radius:10px;background:color-mix(in srgb,var(--pri) 8%,var(--card));color:var(--txt);font-size:12px;font-weight:800;letter-spacing:.045em}
+.historial-area .ev{padding-left:5px}
 </style>
 </body>
 </html>
