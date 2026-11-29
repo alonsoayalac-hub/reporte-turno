@@ -1857,13 +1857,14 @@ nav{z-index:40}
   $('mic').addEventListener('click', () => { grabando ? detenerVoz() : iniciarVoz(); });
 
   // ---------- Historial ----------
-  // Cada evento se asigna al bloque real de 12 horas según su fecha:
-  // Día 08:00–20:00 / Noche 20:00–08:00. No requiere modificar datos antiguos.
+  // Agrupa los eventos por jornada de 12 horas y luego por área.
   function claveTurnoHistorial(fecha) {
-    const d = new Date(fecha);
+    const ms = typeof fecha === 'number' ? fecha : new Date(fecha).getTime();
+    if (!Number.isFinite(ms)) return null;
+    const d = new Date(ms);
     const hora = d.getHours();
-    const inicio = new Date(d);
     const tipo = hora >= 8 && hora < 20 ? 'dia' : 'noche';
+    const inicio = new Date(d);
     inicio.setHours(tipo === 'dia' ? 8 : 20, 0, 0, 0);
     if (tipo === 'noche' && hora < 8) inicio.setDate(inicio.getDate() - 1);
     return { tipo, inicio, clave: inicio.getTime() };
@@ -1871,40 +1872,60 @@ nav{z-index:40}
 
   function renderHistorial() {
     const cont = $('historial');
-    if (!eventos.length) {
+    if (!Array.isArray(eventos) || eventos.length === 0) {
       cont.innerHTML = '<div class="vacio">Sin eventos.<br>Los eventos que registres aparecerán aquí agrupados por turno y área.</div>';
       return;
     }
 
     const grupos = new Map();
     eventos.forEach((e) => {
-      const t = claveTurnoHistorial(e.fecha);
-      if (!grupos.has(t.clave)) grupos.set(t.clave, { ...t, eventos: [] });
-      grupos.get(t.clave).eventos.push(e);
+      const turno = claveTurnoHistorial(e.fecha);
+      const clave = turno ? turno.clave : 'sin-fecha';
+      if (!grupos.has(clave)) grupos.set(clave, {
+        tipo: turno ? turno.tipo : 'sin-fecha',
+        inicio: turno ? turno.inicio : null,
+        clave: turno ? turno.clave : -Infinity,
+        eventos: []
+      });
+      grupos.get(clave).eventos.push(e);
     });
 
     const turnosOrdenados = [...grupos.values()].sort((a, b) => b.clave - a.clave);
-    cont.innerHTML = turnosOrdenados.map((t) => {
-      const fin = new Date(t.inicio);
-      fin.setHours(fin.getHours() + 12);
-      const tipoTexto = t.tipo === 'dia' ? 'DÍA' : 'NOCHE';
-      const fechaTurno = L.fFecha(t.inicio);
-      const rangoTexto = t.tipo === 'dia'
-        ? '08:00–20:00'
-        : '20:00–08:00 · termina ' + L.fFecha(fin);
-      const nombres = L.nombresDeArea(areas, t.eventos);
-      const porArea = nombres.map((n) => {
-        const lista = t.eventos.filter((e) => e.areaNombre === n).sort((a, b) => b.fecha - a.fecha);
-        if (!lista.length) return '';
-        return `<section class="historial-area"><h3>${esc(n)}</h3>` + lista.map((e) => {
-          const d = new Date(e.fecha);
+    cont.innerHTML = turnosOrdenados.map((turno) => {
+      const porArea = new Map();
+      turno.eventos.forEach((evento) => {
+        const nombre = evento.areaNombre || (areas.find((a) => a.id === evento.areaId)?.nombre) || 'OTROS EVENTOS';
+        if (!porArea.has(nombre)) porArea.set(nombre, []);
+        porArea.get(nombre).push(evento);
+      });
+
+      const contenidoAreas = [...porArea.entries()].sort((a, b) => a[0].localeCompare(b[0], 'es')).map(([nombre, lista]) => {
+        lista.sort((a, b) => {
+          const fa = typeof a.fecha === 'number' ? a.fecha : new Date(a.fecha).getTime();
+          const fb = typeof b.fecha === 'number' ? b.fecha : new Date(b.fecha).getTime();
+          return fb - fa;
+        });
+        return `<section class="historial-area"><h3>${esc(nombre)}</h3>` + lista.map((e) => {
+          const ms = typeof e.fecha === 'number' ? e.fecha : new Date(e.fecha).getTime();
+          const d = new Date(ms);
+          const fechaHora = Number.isFinite(ms) ? `${L.fFecha(d)} ${L.fHora(d)}` : 'Fecha no disponible';
           const ed = e.editado ? ` · editado ${L.fFecha(new Date(e.editado))} ${L.fHora(new Date(e.editado))}` : '';
-          return `<div class="ev" data-id="${e.id}"><div class="cuerpo"><div class="fecha">${L.fFecha(d)} ${L.fHora(d)}${ed}</div>${esc(e.descripcion)}</div>
+          return `<div class="ev" data-id="${esc(String(e.id))}"><div class="cuerpo"><div class="fecha">${fechaHora}${ed}</div>${esc(e.descripcion || '')}</div>
             <button class="mini" data-acc="edita" aria-label="Editar">✏️</button>
             <button class="peligro" data-acc="borra" aria-label="Eliminar">✕</button></div>`;
         }).join('') + '</section>';
       }).join('');
-      return `<div class="card historial-turno"><h2>Turno ${tipoTexto} · ${fechaTurno}<span class="historial-horario">${rangoTexto}</span></h2>${porArea}</div>`;
+
+      if (turno.tipo === 'sin-fecha') {
+        return `<div class="card historial-turno"><h2>Eventos con fecha pendiente de revisar</h2>${contenidoAreas}</div>`;
+      }
+      const fin = new Date(turno.inicio);
+      fin.setHours(fin.getHours() + 12);
+      const tipoTexto = turno.tipo === 'dia' ? 'DÍA' : 'NOCHE';
+      const rangoTexto = turno.tipo === 'dia'
+        ? '08:00–20:00'
+        : '20:00–08:00 · termina ' + L.fFecha(fin);
+      return `<div class="card historial-turno"><h2>Turno ${tipoTexto} · ${L.fFecha(turno.inicio)}<span class="historial-horario">${rangoTexto}</span></h2>${contenidoAreas}</div>`;
     }).join('');
   }
   $('historial').addEventListener('click', (e) => {
